@@ -236,6 +236,19 @@ describe("oauth authorization", () => {
     );
   });
 
+  it("lets browsers send a real Origin on the consent POST", async () => {
+    // with Referrer-Policy: no-referrer, browsers serialize the form POST's Origin as "null"
+    const clientId = await register();
+    const { challenge } = await pkce();
+    const page = await SELF.fetch(authorizeUrl(clientId, challenge), {
+      headers: { Cookie: await sessionCookie("48") },
+      redirect: "manual",
+    });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("referrer-policy")).not.toBe("no-referrer");
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+  });
+
   it("returns access_denied when the user declines", async () => {
     const clientId = await register();
     const { challenge } = await pkce();

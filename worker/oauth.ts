@@ -294,7 +294,8 @@ const PAGE_HEADERS = {
   "cache-control": "no-store",
   "x-frame-options": "DENY",
   "x-robots-tag": "noindex",
-  "referrer-policy": "no-referrer",
+  // "no-referrer" would make browsers send `Origin: null` on the consent POST, failing originAllowed
+  "referrer-policy": "same-origin",
   "content-security-policy":
     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
 };
@@ -326,7 +327,8 @@ function page(lang: string, body: string, status = 200): Response {
   );
 }
 
-function invalidRequestPage(request: Request): Response {
+function invalidRequestPage(request: Request, reason: string): Response {
+  console.warn(JSON.stringify({ event: "oauth_authorize_rejected", reason }));
   const lang = requestLang(request);
   return page(lang, `<p>${escapeHtml(messages[lang].consentInvalid)}</p>`, 400);
 }
@@ -347,12 +349,12 @@ type ConsentRequest = {
 export async function authorize(request: Request, env: Env, url: URL): Promise<Response> {
   const q = url.searchParams;
   const client = await resolveClient(env, q.get("client_id") ?? "");
-  if (!client) return invalidRequestPage(request);
+  if (!client) return invalidRequestPage(request, "unknown_client");
   let redirectUri = q.get("redirect_uri");
   if (redirectUri === null && client.redirectUris.length === 1)
     redirectUri = client.redirectUris[0]!;
   if (!redirectUri || !client.redirectUris.some((r) => redirectMatches(r, redirectUri)))
-    return invalidRequestPage(request);
+    return invalidRequestPage(request, "redirect_uri");
 
   const state = q.get("state") ?? undefined;
   const iss = appOrigin(env, url);
@@ -405,18 +407,18 @@ export async function authorize(request: Request, env: Env, url: URL): Promise<R
 
 /** POST /oauth/authorize: the consent form; the signed request binds every parameter to this session */
 export async function authorizeDecision(request: Request, env: Env, url: URL): Promise<Response> {
-  if (!originAllowed(request, env)) return invalidRequestPage(request);
+  if (!originAllowed(request, env)) return invalidRequestPage(request, "origin");
   const session = await readSession(request, env);
-  if (!session) return invalidRequestPage(request);
+  if (!session) return invalidRequestPage(request, "no_session");
   let form: FormData;
   try {
     form = await request.formData();
   } catch {
-    return invalidRequestPage(request);
+    return invalidRequestPage(request, "form");
   }
   const raw = form.get("request");
   const decision = form.get("decision");
-  if (typeof raw !== "string") return invalidRequestPage(request);
+  if (typeof raw !== "string") return invalidRequestPage(request, "form");
   const consent = (await verifyToken(
     env.SESSION_SECRET,
     "consent",
@@ -432,7 +434,7 @@ export async function authorizeDecision(request: Request, env: Env, url: URL): P
     typeof consent.cc !== "string" ||
     typeof consent.res !== "string"
   )
-    return invalidRequestPage(request);
+    return invalidRequestPage(request, "consent_token");
   const iss = appOrigin(env, url);
   if (decision !== "allow")
     return redirectWith(consent.ru, { error: "access_denied", state: consent.st, iss });
