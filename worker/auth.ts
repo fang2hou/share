@@ -2,6 +2,7 @@ import { messages, pickLang, type Lang } from "../shared/i18n.ts";
 
 const SESSION_COOKIE = "ts_session";
 const STATE_COOKIE = "ts_oauth_state";
+const NEXT_COOKIE = "ts_next";
 const SESSION_TTL_SEC = 30 * 24 * 60 * 60;
 
 type Session = { sub: string; login: string; exp: number };
@@ -9,7 +10,7 @@ type Session = { sub: string; login: string; exp: number };
 const te = new TextEncoder();
 const td = new TextDecoder();
 
-function bytesToB64url(bytes: Uint8Array): string {
+export function bytesToB64url(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -17,7 +18,7 @@ function bytesToB64url(bytes: Uint8Array): string {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-function b64urlToBytes(s: string): Uint8Array {
+export function b64urlToBytes(s: string): Uint8Array {
   const b64 = s.replaceAll("-", "+").replaceAll("_", "/");
   const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
   const binary = atob(padded);
@@ -36,7 +37,7 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
-function parseCookie(header: string, name: string): string | null {
+export function parseCookie(header: string, name: string): string | null {
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq < 0) continue;
@@ -45,11 +46,56 @@ function parseCookie(header: string, name: string): string | null {
   return null;
 }
 
-async function timingSafeEqualStr(a: string, b: string): Promise<boolean> {
+export async function timingSafeEqualStr(a: string, b: string): Promise<boolean> {
   const ab = te.encode(a);
   const bb = te.encode(b);
   if (ab.length !== bb.length) return false;
   return crypto.subtle.timingSafeEqual(ab, bb);
+}
+
+/**
+ * Purpose-bound signed blob: the MAC covers "<purpose>.<body>", so a token minted
+ * for one purpose (or a session cookie, which MACs the bare body) never verifies as another.
+ */
+export async function signToken(
+  secret: string,
+  purpose: string,
+  payload: Record<string, unknown>,
+): Promise<string> {
+  const body = bytesToB64url(te.encode(JSON.stringify(payload)));
+  const key = await hmacKey(secret);
+  const mac = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, te.encode(purpose + "." + body)),
+  );
+  return body + "." + bytesToB64url(mac);
+}
+
+/** returns the payload only when the MAC verifies and any numeric `exp` (epoch seconds) is in the future */
+export async function verifyToken(
+  secret: string,
+  purpose: string,
+  token: string,
+): Promise<Record<string, unknown> | null> {
+  const dot = token.indexOf(".");
+  if (dot < 0 || token.length > 8192) return null;
+  const body = token.slice(0, dot);
+  try {
+    const key = await hmacKey(secret);
+    const ok = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      b64urlToBytes(token.slice(dot + 1)),
+      te.encode(purpose + "." + body),
+    );
+    if (!ok) return null;
+    const payload = JSON.parse(td.decode(b64urlToBytes(body))) as unknown;
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
+    const record = payload as Record<string, unknown>;
+    if (typeof record.exp === "number" && record.exp <= Math.floor(Date.now() / 1000)) return null;
+    return record;
+  } catch {
+    return null;
+  }
 }
 
 export async function signSession(
@@ -110,7 +156,14 @@ function sessionCookie(token: string): string {
   return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_SEC}`;
 }
 
+/** only the OAuth consent page may be a post-login destination; everything else lands on / */
+function safeNext(value: string | null): string | null {
+  if (!value || value.length > 4096 || !value.startsWith("/oauth/authorize?")) return null;
+  return value;
+}
+
 export async function loginRedirect(request: Request, env: Env): Promise<Response> {
+  const next = safeNext(new URL(request.url).searchParams.get("next"));
   // dev placeholder credentials cannot pass GitHub: skip the OAuth dance and
   // hand out a local session so the full product flow is testable offline.
   // production always configures real credentials and never hits this branch.
@@ -119,7 +172,7 @@ export async function loginRedirect(request: Request, env: Env): Promise<Respons
     const token = await signSession(env.SESSION_SECRET, { sub: "1", login: "local-dev" });
     return new Response(null, {
       status: 302,
-      headers: { Location: "/", "Set-Cookie": sessionCookie(token) },
+      headers: { Location: next ?? "/", "Set-Cookie": sessionCookie(token) },
     });
   }
   const state = crypto.randomUUID();
@@ -128,20 +181,44 @@ export async function loginRedirect(request: Request, env: Env): Promise<Respons
   authorize.searchParams.set("client_id", env.GITHUB_CLIENT_ID);
   authorize.searchParams.set("redirect_uri", redirectUri);
   authorize.searchParams.set("state", state);
-  return new Response(null, {
-    status: 302,
-    headers: [
-      ["Location", authorize.toString()],
-      [
-        "Set-Cookie",
-        `${STATE_COOKIE}=${state}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
-      ],
+  const headers: [string, string][] = [
+    ["Location", authorize.toString()],
+    [
+      "Set-Cookie",
+      `${STATE_COOKIE}=${state}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
     ],
-  });
+    [
+      "Set-Cookie",
+      next
+        ? `${NEXT_COOKIE}=${encodeURIComponent(next)}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=600`
+        : `${NEXT_COOKIE}=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
+    ],
+  ];
+  return new Response(null, { status: 302, headers });
 }
 
-function escapeHtml(s: string): string {
-  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+export function requestLang(request: Request): Lang {
+  const saved = request.headers
+    .get("Cookie")
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("ts_lang="))
+    ?.slice(8);
+  if (saved && Object.hasOwn(messages, saved)) return saved as Lang;
+  const tags = (request.headers.get("Accept-Language") ?? "")
+    .split(",")
+    .map((t) => (t.split(";")[0] ?? "").trim())
+    .filter(Boolean);
+  return pickLang(tags);
+}
+
+export function escapeHtml(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function oauthFailure(request: Request, step: string, status: number): Response {
@@ -195,12 +272,21 @@ export async function handleCallback(request: Request, env: Env): Promise<Respon
     return oauthFailure(request, "user_payload", userRes.status);
 
   const token = await signSession(env.SESSION_SECRET, { sub: String(user.id), login: user.login });
+  let next: string | null = null;
+  try {
+    next = safeNext(
+      decodeURIComponent(parseCookie(request.headers.get("Cookie") ?? "", NEXT_COOKIE) ?? ""),
+    );
+  } catch {
+    next = null;
+  }
   return new Response(null, {
     status: 302,
     headers: [
-      ["Location", "/"],
+      ["Location", next ?? "/"],
       ["Set-Cookie", sessionCookie(token)],
       ["Set-Cookie", `${STATE_COOKIE}=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0`],
+      ["Set-Cookie", `${NEXT_COOKIE}=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0`],
     ],
   });
 }

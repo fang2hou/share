@@ -42,6 +42,16 @@ mise run dev          # http://localhost:5173
 
 Open [localhost:5173](http://localhost:5173) and select the GitHub sign-in button. The example credentials create a local development session, so an OAuth app is not required to try the app. Local data uses Cloudflare's Durable Object and R2 simulation.
 
+### Connecting agents (MCP)
+
+share is also a remote MCP server at `https://<your-host>/mcp`. Agents sign in through the same GitHub account (OAuth 2.1 with PKCE) and get tools to read and send items, manage share links, and talk to agents on your other machines through a channel-based message board. For Claude Code:
+
+```bash
+claude mcp add --transport http share https://<your-host>/mcp
+```
+
+Agent mode in the web UI shows the board live and lists connected apps, which you can disconnect at any time.
+
 <details>
 <summary>Development and self-hosting</summary>
 

@@ -4,6 +4,9 @@
   import ItemCard from "#lib/organisms/ItemCard.svelte";
   import type { CardApi } from "#lib/organisms/ItemCard.svelte";
   import UploadCard from "#lib/organisms/UploadCard.svelte";
+  import AgentBoard from "#lib/organisms/AgentBoard.svelte";
+  import { AgentStore } from "#lib/agents.svelte.js";
+  import { APP_MODES, type AppMode } from "#shared/ui/ModeSwitcher.svelte";
   import { suppressContextMenu } from "#shared/ui/chrome.js";
   import AppHeader from "#shared/ui/AppHeader.svelte";
   import { FileStage } from "#lib/stage.svelte.js";
@@ -25,7 +28,11 @@
     lang = next;
   }
 
-  const space = new SpaceStore({ onRemote: () => bumpUnread() });
+  const agents = new AgentStore();
+  const space = new SpaceStore({
+    onRemote: () => bumpUnread(),
+    onAgent: (message) => agents.receive(message),
+  });
   const stage = new FileStage();
   // physical-keyboard proxy: only these devices see Shift+Enter / Esc hints
   const hasKeyboard = matchMedia("(hover: hover) and (pointer: fine)").matches;
@@ -46,13 +53,21 @@
   let notice = $state("");
   let clearNoticeId: number | undefined;
   let dragging = $state(0);
-  let mode = $state<"text" | "file">(localStorage.getItem("ts_mode") === "file" ? "file" : "text");
+  function initialMode(): AppMode {
+    const saved = localStorage.getItem("ts_mode");
+    return APP_MODES.includes(saved as AppMode) ? (saved as AppMode) : "text";
+  }
+  let mode = $state<AppMode>(initialMode());
+  function ensureAgents(): void {
+    if (mode === "agent" && !agents.loaded) void agents.load();
+  }
   /** per-day expand overrides; absence = default (today/yesterday open, older closed) */
   let dayOverrides = $state<Record<string, boolean>>({});
 
-  function setMode(next: "text" | "file"): void {
+  function setMode(next: AppMode): void {
     if (next === mode) return;
     localStorage.setItem("ts_mode", next);
+    if (next === "agent") void (agents.loaded ? agents.loadGrants() : agents.load());
     if (typeof document.startViewTransition !== "function") {
       mode = next;
       return;
@@ -60,7 +75,8 @@
     // direction-aware swap: the composer slides the way the toggle thumb went;
     // the anim flag scopes the slide to this transition only, so unrelated
     // view transitions (list sink) leave the composer perfectly still
-    document.documentElement.dataset.modeFrom = mode;
+    document.documentElement.dataset.modeDir =
+      APP_MODES.indexOf(next) > APP_MODES.indexOf(mode) ? "forward" : "back";
     document.documentElement.dataset.modeAnim = "";
     const t = document.startViewTransition(() =>
       flushSync(() => {
@@ -297,6 +313,7 @@
   onMount(() => {
     const cleanupFavicon = mountFavicon();
     applyUnread();
+    ensureAgents();
     space.connect();
     const tickId = setInterval(() => (now = Date.now()), 15_000);
     return () => {
@@ -334,82 +351,86 @@
     onPickMode={setMode}
     {notice}
   />
-  <Composer
-    {m}
-    {mode}
-    {hasKeyboard}
-    {stage}
-    onSubmit={(text, meta) => space.create(text, meta)}
-    onError={() => showNotice(m.sendFailed)}
-    onUpload={uploadStaged}
-    onUploadOne={uploadOne}
-  />
-  {#each space.uploads as u (u.id)}
-    <UploadCard name={u.name} size={u.size} progress={u.progress} {m} />
-  {/each}
+  {#if mode === "agent"}
+    <AgentBoard store={agents} {now} {lang} {m} />
+  {:else}
+    <Composer
+      {m}
+      {mode}
+      {hasKeyboard}
+      {stage}
+      onSubmit={(text, meta) => space.create(text, meta)}
+      onError={() => showNotice(m.sendFailed)}
+      onUpload={uploadStaged}
+      onUploadOne={uploadOne}
+    />
+    {#each space.uploads as u (u.id)}
+      <UploadCard name={u.name} size={u.size} progress={u.progress} {m} />
+    {/each}
 
-  {#if visible.length === 0 && space.uploads.length === 0}
-    <p
-      class="rounded-2xl border border-dashed border-stone-300 py-16 text-center text-sm text-stone-400"
-    >
-      {m.empty}
-    </p>
-  {/if}
-
-  {#each groups as group (group.key)}
-    <section class="space-y-3">
-      <button
-        onclick={() => toggleDay(group.key)}
-        aria-expanded={group.expanded}
-        {@attach suppressContextMenu}
-        style:view-transition-name={`day-${group.key}`}
-        class="ui-chrome squircle flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-stone-200/60"
+    {#if visible.length === 0 && space.uploads.length === 0}
+      <p
+        class="rounded-2xl border border-dashed border-stone-300 py-16 text-center text-sm text-stone-400"
       >
-        <svg
-          class="size-4 shrink-0 text-stone-400 transition-transform {group.expanded
-            ? 'rotate-90'
-            : ''}"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m9 18 6-6-6-6" />
-        </svg>
-        <span class="text-sm font-semibold text-stone-600">{group.label}</span>
-        <span class="text-xs text-stone-400">{formatCount(m.itemCount, group.items.length)}</span>
-      </button>
-      {#if group.expanded}
-        {#each group.items as item (item.id)}
-          <ItemCard
-            {item}
-            {now}
-            {lang}
-            {m}
-            pending={space.pending.some((p) => p.id === item.id)}
-            onSave={(text, meta) => space.update(item.id, text, meta)}
-            onShare={(active, maxDownloads, password) =>
-              space.setShare(item.id, active, maxDownloads, password)}
-            onDelete={() => handleDelete(item.id)}
-            register={registerCard}
-            confirmDelete={confirmDeleteId === item.id}
-            onDismissConfirm={clearConfirmDelete}
-          />
-        {/each}
-      {/if}
-    </section>
-  {/each}
+        {m.empty}
+      </p>
+    {/if}
 
-  {#if space.hasMore}
-    <button
-      onclick={() => void space.loadOlder()}
-      class="w-full rounded-2xl border border-dashed border-stone-300 py-3 text-sm font-medium text-stone-500 transition-colors hover:border-stone-400 hover:text-stone-900"
-    >
-      {m.loadOlder}
-    </button>
+    {#each groups as group (group.key)}
+      <section class="space-y-3">
+        <button
+          onclick={() => toggleDay(group.key)}
+          aria-expanded={group.expanded}
+          {@attach suppressContextMenu}
+          style:view-transition-name={`day-${group.key}`}
+          class="ui-chrome squircle flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-stone-200/60"
+        >
+          <svg
+            class="size-4 shrink-0 text-stone-400 transition-transform {group.expanded
+              ? 'rotate-90'
+              : ''}"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+          <span class="text-sm font-semibold text-stone-600">{group.label}</span>
+          <span class="text-xs text-stone-400">{formatCount(m.itemCount, group.items.length)}</span>
+        </button>
+        {#if group.expanded}
+          {#each group.items as item (item.id)}
+            <ItemCard
+              {item}
+              {now}
+              {lang}
+              {m}
+              pending={space.pending.some((p) => p.id === item.id)}
+              onSave={(text, meta) => space.update(item.id, text, meta)}
+              onShare={(active, maxDownloads, password) =>
+                space.setShare(item.id, active, maxDownloads, password)}
+              onDelete={() => handleDelete(item.id)}
+              register={registerCard}
+              confirmDelete={confirmDeleteId === item.id}
+              onDismissConfirm={clearConfirmDelete}
+            />
+          {/each}
+        {/if}
+      </section>
+    {/each}
+
+    {#if space.hasMore}
+      <button
+        onclick={() => void space.loadOlder()}
+        class="w-full rounded-2xl border border-dashed border-stone-300 py-3 text-sm font-medium text-stone-500 transition-colors hover:border-stone-400 hover:text-stone-900"
+      >
+        {m.loadOlder}
+      </button>
+    {/if}
   {/if}
 </main>
 

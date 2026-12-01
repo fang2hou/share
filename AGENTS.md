@@ -26,8 +26,8 @@ Follow the [ai-coding-guidelines](https://github.com/fang2hou/ai-coding-guidelin
 ## Layout
 
 - `shared/` — the only code imported by both sides: `protocol.ts` (types, constants), `i18n.ts` (message catalogs), `file-preview.ts` (preview classification), and `format.ts` (file sizes)
-- `worker/` — Cloudflare Worker: `index.ts` routing, `auth.ts` sessions and GitHub OAuth, `space.ts` the Durable Object
-- `src/lib/` — frontend-only library, layered by atomic design: `atoms/` (Icon, StatusDot), `molecules/` (ModeSwitcher, LangNav, CardMeta, ActionMenu, SharePanel), `organisms/` (Composer, ItemCard, UploadCard), plus plain modules `space.svelte.ts` (state, WS, uploads), `stage.svelte.ts` (file staging and collections), `time.ts`, `clipboard.ts`
+- `worker/` — Cloudflare Worker: `index.ts` routing, `auth.ts` sessions and GitHub OAuth, `oauth.ts` the OAuth 2.1 authorization server for MCP clients, `mcp.ts` the MCP endpoint and tools, `space.ts` the Durable Object
+- `src/lib/` — frontend-only library, layered by atomic design: `atoms/` (Icon, StatusDot), `molecules/` (ModeSwitcher, LangNav, CardMeta, ActionMenu, SharePanel), `organisms/` (Composer, ItemCard, UploadCard, AgentBoard), plus plain modules `space.svelte.ts` (state, WS, uploads), `agents.svelte.ts` (agent board and connected apps), `stage.svelte.ts` (file staging and collections), `time.ts`, `clipboard.ts`
 - `src/routes/` — the SPA page (SSR off, prerendered shell)
 - `test/` — vitest-pool-workers integration tests against a real miniflare runtime
 

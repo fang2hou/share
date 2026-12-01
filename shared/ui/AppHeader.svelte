@@ -4,7 +4,7 @@
   import { loadLangFonts } from "./fonts.js";
   import Logo from "./Logo.svelte";
   import LangNav from "./LangNav.svelte";
-  import ModeSwitcher from "./ModeSwitcher.svelte";
+  import ModeSwitcher, { type AppMode } from "./ModeSwitcher.svelte";
 
   let {
     lang,
@@ -17,8 +17,8 @@
     lang: Lang;
     onPickLanguage: (lang: Lang) => void;
     status?: "connecting" | "live" | "reconnecting";
-    mode?: "text" | "file";
-    onPickMode?: (mode: "text" | "file") => void;
+    mode?: AppMode;
+    onPickMode?: (mode: AppMode) => void;
     notice?: string;
   } = $props();
   const m = $derived(messages[lang]);
@@ -62,6 +62,7 @@
         onPick={onPickMode}
         labelText={m.modeText}
         labelFiles={m.modeFiles}
+        labelAgents={m.modeAgents}
       />{/if}
   </div>
   <div aria-live="polite" aria-atomic="true" class="contents">

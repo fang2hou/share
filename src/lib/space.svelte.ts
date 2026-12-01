@@ -1,6 +1,12 @@
 import { uploadFile as transferFile } from "./upload.js";
 import { flushSync } from "svelte";
-import { WS_PING, WS_PONG, type Item, type ServerMessage } from "#shared/protocol.js";
+import {
+  WS_PING,
+  WS_PONG,
+  type AgentMessage,
+  type Item,
+  type ServerMessage,
+} from "#shared/protocol.js";
 
 export class SpaceStore {
   items = $state<Item[]>([]);
@@ -21,6 +27,7 @@ export class SpaceStore {
   #snapshotReady = false;
   #newestCreatedAt = 0;
   #onRemote: ((item: Item) => void) | undefined;
+  #onAgent: ((message: AgentMessage) => void) | undefined;
   // sink the list through a View Transition: named cards glide to their new
   // spot while the newcomer fades in; no transition off-tab or unsupported,
   // and never two at once — an overlapping transition is skipped by the
@@ -56,8 +63,11 @@ export class SpaceStore {
     this.connect();
   };
 
-  constructor(opts: { onRemote?: (item: Item) => void } = {}) {
+  constructor(
+    opts: { onRemote?: (item: Item) => void; onAgent?: (message: AgentMessage) => void } = {},
+  ) {
     this.#onRemote = opts.onRemote;
+    this.#onAgent = opts.onAgent;
     const el = document.getElementById("bootstrap");
     if (el) {
       el.remove();
@@ -362,6 +372,7 @@ export class SpaceStore {
           this.#onRemote?.(msg.item);
         }
       } else if (msg.type === "remove") this.remove(msg.ids);
+      else if (msg.type === "agent") this.#onAgent?.(msg.message);
     } catch {
       // malformed message; ignore
     }

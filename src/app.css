@@ -177,7 +177,7 @@
   header .squircle[role="group"] > span {
     inset-block: 4px;
     left: 4px;
-    width: calc(50% - 4px);
+    width: calc((100% - 8px) / 3);
     border-radius: 9px;
   }
 
@@ -214,12 +214,12 @@
     animation: none;
   }
 
-  html[data-mode-from="text"] {
+  html[data-mode-dir="forward"] {
     --vt-out-x: -28px;
     --vt-in-x: 28px;
   }
 
-  html[data-mode-from="file"] {
+  html[data-mode-dir="back"] {
     --vt-out-x: 28px;
     --vt-in-x: -28px;
   }

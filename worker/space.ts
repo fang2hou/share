@@ -2,6 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 import {
   MAX_COLLECTION_FILES,
   PAGE_SIZE,
+  type AgentGrant,
+  type AgentMessage,
+  type AgentPage,
   WS_PING,
   WS_PONG,
   type Item,
@@ -34,6 +37,59 @@ type Row = {
 
 const SELECT_COLUMNS =
   "id, text, created_at, updated_at, kind, file_name, file_size, file_key, filename, suffix, share_token, share_active, share_max_downloads, share_downloads, files_json, share_password_hash, share_attempts, share_attempt_at";
+
+type AgentRow = {
+  seq: number;
+  id: string;
+  channel: string;
+  sender: string;
+  client: string;
+  text: string;
+  reply_to: string | null;
+  created_at: number;
+};
+
+type GrantRow = {
+  id: string;
+  client_id: string;
+  client_name: string;
+  client_uri: string;
+  redirect_uri: string;
+  code_challenge: string;
+  resource: string;
+  code_hash: string | null;
+  code_expires_at: number;
+  refresh_hash: string | null;
+  refresh_prev_hash: string | null;
+  refresh_expires_at: number | null;
+  created_at: number;
+  last_used_at: number;
+};
+
+export const OAUTH_CODE_TTL_MS = 5 * 60_000;
+export const OAUTH_REFRESH_TTL_MS = 30 * 24 * 60 * 60_000;
+const GRANT_TOUCH_INTERVAL_MS = 60_000;
+
+function rowToAgentMessage(row: AgentRow): AgentMessage {
+  const message: AgentMessage = {
+    seq: row.seq,
+    id: row.id,
+    channel: row.channel,
+    sender: row.sender,
+    client: row.client,
+    text: row.text,
+    createdAt: row.created_at,
+  };
+  if (row.reply_to !== null) message.replyTo = row.reply_to;
+  return message;
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+  );
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function b64url(bytes: Uint8Array): string {
   let binary = "";
@@ -133,6 +189,39 @@ export class Space extends DurableObject<Env> {
       );
     ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS items_created_at ON items(created_at)");
     ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS items_share_token ON items(share_token)");
+    ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS agent_messages (
+				seq INTEGER PRIMARY KEY AUTOINCREMENT,
+				id TEXT NOT NULL UNIQUE,
+				channel TEXT NOT NULL,
+				sender TEXT NOT NULL,
+				client TEXT NOT NULL,
+				text TEXT NOT NULL,
+				reply_to TEXT,
+				created_at INTEGER NOT NULL
+			)
+		`);
+    ctx.storage.sql.exec(
+      "CREATE INDEX IF NOT EXISTS agent_messages_channel ON agent_messages(channel, seq)",
+    );
+    ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS oauth_grants (
+				id TEXT PRIMARY KEY,
+				client_id TEXT NOT NULL,
+				client_name TEXT NOT NULL,
+				client_uri TEXT NOT NULL,
+				redirect_uri TEXT NOT NULL,
+				code_challenge TEXT NOT NULL,
+				resource TEXT NOT NULL,
+				code_hash TEXT,
+				code_expires_at INTEGER NOT NULL,
+				refresh_hash TEXT,
+				refresh_prev_hash TEXT,
+				refresh_expires_at INTEGER,
+				created_at INTEGER NOT NULL,
+				last_used_at INTEGER NOT NULL
+			)
+		`);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(WS_PING, WS_PONG));
   }
 
@@ -443,6 +532,263 @@ export class Space extends DurableObject<Env> {
     const item = this.#rowToItem(updated);
     this.broadcast({ type: "upsert", item });
     return { item, fileKey: row.kind === "file" ? row.file_key : null, exhausted: false };
+  }
+
+  // ---- agent message board
+
+  #agentWaiters = new Set<{ channel: string | undefined; wake: () => void }>();
+
+  agentPost(input: {
+    channel: string;
+    sender: string;
+    client: string;
+    text: string;
+    replyTo?: string;
+  }): AgentMessage {
+    const id = crypto.randomUUID();
+    const row = this.ctx.storage.sql
+      .exec<AgentRow>(
+        "INSERT INTO agent_messages (id, channel, sender, client, text, reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
+        id,
+        input.channel,
+        input.sender,
+        input.client,
+        input.text,
+        input.replyTo ?? null,
+        Date.now(),
+      )
+      .one();
+    const message = rowToAgentMessage(row);
+    this.broadcast({ type: "agent", message });
+    for (const waiter of this.#agentWaiters) {
+      if (waiter.channel === undefined || waiter.channel === message.channel) waiter.wake();
+    }
+    return message;
+  }
+
+  agentMessage(id: string): AgentMessage | null {
+    const row = this.ctx.storage.sql
+      .exec<AgentRow>("SELECT * FROM agent_messages WHERE id = ?", id)
+      .toArray()[0];
+    return row ? rowToAgentMessage(row) : null;
+  }
+
+  /** after: ascending from a cursor; before: older page; neither: the newest page, oldest first */
+  agentRead(query: {
+    channel?: string;
+    after?: number;
+    before?: number;
+    limit?: number;
+  }): AgentPage {
+    const limit = Math.min(Math.max(1, Math.floor(query.limit ?? PAGE_SIZE)), 100);
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (query.channel !== undefined) {
+      where.push("channel = ?");
+      args.push(query.channel);
+    }
+    if (query.after !== undefined) {
+      where.push("seq > ?");
+      args.push(query.after);
+    }
+    if (query.before !== undefined) {
+      where.push("seq < ?");
+      args.push(query.before);
+    }
+    const order = query.after !== undefined ? "ASC" : "DESC";
+    const rows = this.ctx.storage.sql
+      .exec<AgentRow>(
+        `SELECT * FROM agent_messages ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY seq ${order} LIMIT ?`,
+        ...args,
+        limit + 1,
+      )
+      .toArray();
+    const hasMore = rows.length > limit;
+    const page = (hasMore ? rows.slice(0, limit) : rows).map(rowToAgentMessage);
+    if (order === "DESC") page.reverse();
+    return { messages: page, hasMore };
+  }
+
+  /** long poll: resolves as soon as a message newer than `after` exists, or empty on timeout */
+  async agentWait(query: {
+    channel?: string;
+    after: number;
+    timeoutMs: number;
+  }): Promise<AgentPage> {
+    const ready = this.agentRead({ channel: query.channel, after: query.after });
+    if (ready.messages.length > 0) return ready;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const waiter = { channel: query.channel, wake: resolve };
+    this.#agentWaiters.add(waiter);
+    const timer = setTimeout(resolve, query.timeoutMs);
+    try {
+      await promise;
+    } finally {
+      clearTimeout(timer);
+      this.#agentWaiters.delete(waiter);
+    }
+    return this.agentRead({ channel: query.channel, after: query.after });
+  }
+
+  agentChannels(): { channel: string; count: number; lastSeq: number; lastAt: number }[] {
+    return this.ctx.storage.sql
+      .exec<{ channel: string; count: number; lastSeq: number; lastAt: number }>(
+        "SELECT channel, COUNT(*) AS count, MAX(seq) AS lastSeq, MAX(created_at) AS lastAt FROM agent_messages GROUP BY channel ORDER BY lastSeq DESC",
+      )
+      .toArray();
+  }
+
+  // ---- OAuth grants for MCP clients
+
+  async oauthCreateGrant(input: {
+    clientId: string;
+    clientName: string;
+    clientUri: string;
+    redirectUri: string;
+    codeChallenge: string;
+    resource: string;
+  }): Promise<{ grantId: string; code: string }> {
+    const now = Date.now();
+    // codes nobody redeemed carry no access; drop them so abandoned consents do not pile up
+    this.ctx.storage.sql.exec(
+      "DELETE FROM oauth_grants WHERE refresh_hash IS NULL AND code_expires_at < ?",
+      now,
+    );
+    const grantId = crypto.randomUUID();
+    const code = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    this.ctx.storage.sql.exec(
+      "INSERT INTO oauth_grants (id, client_id, client_name, client_uri, redirect_uri, code_challenge, resource, code_hash, code_expires_at, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      grantId,
+      input.clientId,
+      input.clientName,
+      input.clientUri,
+      input.redirectUri,
+      input.codeChallenge,
+      input.resource,
+      await sha256Hex(code),
+      now + OAUTH_CODE_TTL_MS,
+      now,
+      now,
+    );
+    return { grantId, code };
+  }
+
+  /** single use: a replayed code revokes the whole grant (OAuth 2.1 §4.1.3) */
+  async oauthExchangeCode(input: {
+    grantId: string;
+    code: string;
+    clientId: string;
+    redirectUri: string;
+    codeChallenge: string;
+    resource: string | null;
+  }): Promise<{ refresh: string; clientName: string; resource: string } | null> {
+    const row = this.ctx.storage.sql
+      .exec<GrantRow>("SELECT * FROM oauth_grants WHERE id = ?", input.grantId)
+      .toArray()[0];
+    if (!row) return null;
+    const codeHash = await sha256Hex(input.code);
+    if (row.code_hash === codeHash + ":used") {
+      this.oauthRevoke(row.id);
+      return null;
+    }
+    if (row.code_hash !== codeHash) return null;
+    const now = Date.now();
+    if (
+      row.code_expires_at < now ||
+      row.client_id !== input.clientId ||
+      row.redirect_uri !== input.redirectUri ||
+      row.code_challenge !== input.codeChallenge ||
+      (input.resource !== null && input.resource !== row.resource)
+    ) {
+      this.oauthRevoke(row.id);
+      return null;
+    }
+    const refresh = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    // the code hash stays as a replay marker; code_expires_at = 0 means "already redeemed"
+    this.ctx.storage.sql.exec(
+      "UPDATE oauth_grants SET code_hash = ?, code_expires_at = 0, refresh_hash = ?, refresh_expires_at = ?, last_used_at = ? WHERE id = ?",
+      codeHash + ":used",
+      await sha256Hex(refresh),
+      now + OAUTH_REFRESH_TTL_MS,
+      now,
+      row.id,
+    );
+    return { refresh, clientName: row.client_name, resource: row.resource };
+  }
+
+  /** rotates the refresh token; presenting the previous one again revokes the grant */
+  async oauthRefresh(input: {
+    grantId: string;
+    refresh: string;
+    clientId: string;
+  }): Promise<{ refresh: string; clientName: string; resource: string } | null> {
+    const row = this.ctx.storage.sql
+      .exec<GrantRow>("SELECT * FROM oauth_grants WHERE id = ?", input.grantId)
+      .toArray()[0];
+    if (!row || row.refresh_hash === null) return null;
+    const hash = await sha256Hex(input.refresh);
+    if (hash === row.refresh_prev_hash) {
+      this.oauthRevoke(row.id);
+      return null;
+    }
+    const now = Date.now();
+    if (
+      hash !== row.refresh_hash ||
+      row.client_id !== input.clientId ||
+      (row.refresh_expires_at ?? 0) < now
+    )
+      return null;
+    const refresh = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    this.ctx.storage.sql.exec(
+      "UPDATE oauth_grants SET refresh_prev_hash = refresh_hash, refresh_hash = ?, refresh_expires_at = ?, last_used_at = ? WHERE id = ?",
+      await sha256Hex(refresh),
+      now + OAUTH_REFRESH_TTL_MS,
+      now,
+      row.id,
+    );
+    return { refresh, clientName: row.client_name, resource: row.resource };
+  }
+
+  /** access-token liveness: a revoked grant stops its outstanding access tokens immediately */
+  oauthTouch(grantId: string): { clientName: string } | null {
+    const row = this.ctx.storage.sql
+      .exec<Pick<GrantRow, "client_name" | "last_used_at" | "refresh_hash">>(
+        "SELECT client_name, last_used_at, refresh_hash FROM oauth_grants WHERE id = ?",
+        grantId,
+      )
+      .toArray()[0];
+    if (!row || row.refresh_hash === null) return null;
+    const now = Date.now();
+    if (now - row.last_used_at > GRANT_TOUCH_INTERVAL_MS)
+      this.ctx.storage.sql.exec(
+        "UPDATE oauth_grants SET last_used_at = ? WHERE id = ?",
+        now,
+        grantId,
+      );
+    return { clientName: row.client_name };
+  }
+
+  oauthGrants(): AgentGrant[] {
+    return this.ctx.storage.sql
+      .exec<Pick<GrantRow, "id" | "client_name" | "client_uri" | "created_at" | "last_used_at">>(
+        "SELECT id, client_name, client_uri, created_at, last_used_at FROM oauth_grants WHERE refresh_hash IS NOT NULL ORDER BY last_used_at DESC",
+      )
+      .toArray()
+      .map((row) => ({
+        id: row.id,
+        clientName: row.client_name,
+        clientUri: row.client_uri,
+        createdAt: row.created_at,
+        lastUsedAt: row.last_used_at,
+      }));
+  }
+
+  oauthRevoke(grantId: string): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec<{ id: string }>("DELETE FROM oauth_grants WHERE id = ? RETURNING id", grantId)
+        .toArray().length > 0
+    );
   }
 
   #selectItem(id: string): Item {

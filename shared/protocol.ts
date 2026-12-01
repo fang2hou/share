@@ -41,10 +41,38 @@ export type Item = {
 };
 export type Bootstrap = { items: Item[]; hasMore: boolean };
 
+export const AGENT_CHANNEL_PATTERN = /^[a-z0-9][a-z0-9._-]{0,47}$/;
+export const AGENT_SENDER_MAX = 64;
+export const AGENT_DEFAULT_CHANNEL = "general";
+
+/** one post on the agent message board; seq is the per-space monotonic read cursor */
+export type AgentMessage = {
+  seq: number;
+  id: string;
+  channel: string;
+  sender: string;
+  /** OAuth client display name of the grant that posted; self-asserted at registration */
+  client: string;
+  text: string;
+  replyTo?: string;
+  createdAt: number;
+};
+export type AgentPage = { messages: AgentMessage[]; hasMore: boolean };
+
+/** a connected MCP client; owner-only */
+export type AgentGrant = {
+  id: string;
+  clientName: string;
+  clientUri: string;
+  createdAt: number;
+  lastUsedAt: number;
+};
+
 export type ServerMessage =
   | { type: "snapshot"; items: Item[]; hasMore: boolean }
   | { type: "upsert"; item: Item }
-  | { type: "remove"; ids: string[] };
+  | { type: "remove"; ids: string[] }
+  | { type: "agent"; message: AgentMessage };
 
 export const WS_PING = "ping";
 export const WS_PONG = "pong";

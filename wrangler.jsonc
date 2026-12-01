@@ -9,7 +9,7 @@
     "directory": "./build",
     "binding": "ASSETS",
     "not_found_handling": "none",
-    "run_worker_first": ["/", "/api/*", "/auth/*"],
+    "run_worker_first": ["/", "/api/*", "/auth/*", "/mcp", "/oauth/*", "/.well-known/*"],
   },
   "durable_objects": { "bindings": [{ "name": "SPACE", "class_name": "Space" }] },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "share-files" }],

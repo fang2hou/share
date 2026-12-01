@@ -1,5 +1,6 @@
-import { handleCallback, loginRedirect, originAllowed, readSession } from "./auth.ts";
+import { handleCallback, loginRedirect, originAllowed, readSession, requestLang } from "./auth.ts";
 import {
+  AGENT_CHANNEL_PATTERN,
   FILENAME_PATTERN,
   ID_PATTERN,
   MAX_BODY_BYTES,
@@ -8,7 +9,7 @@ import {
   SHARE_TOKEN_PATTERN,
   SUFFIX_PATTERN,
 } from "../shared/protocol.ts";
-import { messages, pickLang, type Lang } from "../shared/i18n.ts";
+import { pickLang } from "../shared/i18n.ts";
 
 import { fileResponse, zipResponse, selectedFiles, readFile } from "./file-transfer.ts";
 import { fileView, passwordView, publicFiles, textView } from "./share-view.ts";
@@ -16,6 +17,16 @@ import { grantCookie, hasGrant } from "./share-password.ts";
 import { shareImage } from "./share-image.ts";
 
 import { multipartUpload, registerFile } from "./file-upload.ts";
+import {
+  authorizationServerMetadata,
+  authorize,
+  authorizeDecision,
+  corsPreflight,
+  protectedResourceMetadata,
+  registerClient,
+  token,
+} from "./oauth.ts";
+import { handleMcp } from "./mcp.ts";
 
 export { Space } from "./space.ts";
 
@@ -323,6 +334,38 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     return Response.json({ item });
   }
 
+  if (path === "/api/agent/messages") {
+    if (request.method !== "GET") return jsonError("method_not_allowed", 405);
+    const channel = url.searchParams.get("channel") ?? undefined;
+    if (channel !== undefined && !AGENT_CHANNEL_PATTERN.test(channel))
+      return jsonError("bad_request", 400);
+    const beforeRaw = url.searchParams.get("before");
+    const before = beforeRaw === null ? undefined : Number(beforeRaw);
+    if (before !== undefined && (!Number.isInteger(before) || before < 1))
+      return jsonError("bad_request", 400);
+    return Response.json(await stub.agentRead({ channel, before }));
+  }
+
+  if (path === "/api/agent/channels") {
+    if (request.method !== "GET") return jsonError("method_not_allowed", 405);
+    return Response.json({ channels: await stub.agentChannels() });
+  }
+
+  if (path === "/api/agent/grants") {
+    if (request.method !== "GET") return jsonError("method_not_allowed", 405);
+    return Response.json({ grants: await stub.oauthGrants() });
+  }
+
+  const grantMatch = path.match(/^\/api\/agent\/grants\/([^/]+)$/);
+  if (grantMatch) {
+    if (request.method !== "DELETE") return jsonError("method_not_allowed", 405);
+    if (!originAllowed(request, env)) return jsonError("forbidden", 403);
+    const grantId = grantMatch[1];
+    if (!grantId || !ID_PATTERN.test(grantId)) return jsonError("bad_request", 400);
+    if (!(await stub.oauthRevoke(grantId))) return jsonError("not_found", 404);
+    return Response.json({ ok: true });
+  }
+
   if (path === "/api/ws") {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return jsonError("upgrade_required", 426);
@@ -331,21 +374,6 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   return jsonError("not_found", 404);
-}
-
-function requestLang(request: Request): Lang {
-  const saved = request.headers
-    .get("Cookie")
-    ?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("ts_lang="))
-    ?.slice(8);
-  if (saved && Object.hasOwn(messages, saved)) return saved as Lang;
-  const tags = (request.headers.get("Accept-Language") ?? "")
-    .split(",")
-    .map((t) => (t.split(";")[0] ?? "").trim())
-    .filter(Boolean);
-  return pickLang(tags);
 }
 
 // public share view: no session; the 128-bit token in the path IS the capability
@@ -513,6 +541,24 @@ export default {
     if (sharePath && sharePath[1] !== undefined && sharePath[2] !== undefined) {
       const response = await publicShare(request, env, sharePath[1], sharePath[2], sharePath[3]);
       return request.method === "HEAD" ? new Response(null, response) : response;
+    }
+    if (path === "/mcp") return handleMcp(request, env, url);
+    if (
+      path === "/.well-known/oauth-protected-resource" ||
+      path === "/.well-known/oauth-protected-resource/mcp"
+    )
+      return request.method === "OPTIONS" ? corsPreflight() : protectedResourceMetadata(env, url);
+    if (path === "/.well-known/oauth-authorization-server")
+      return request.method === "OPTIONS" ? corsPreflight() : authorizationServerMetadata(env, url);
+    if (path === "/oauth/register" || path === "/oauth/token") {
+      if (request.method === "OPTIONS") return corsPreflight();
+      if (request.method !== "POST") return new Response(null, { status: 405 });
+      return path === "/oauth/register" ? registerClient(request, env) : token(request, env, url);
+    }
+    if (path === "/oauth/authorize") {
+      if (request.method === "GET") return authorize(request, env, url);
+      if (request.method === "POST") return authorizeDecision(request, env, url);
+      return new Response(null, { status: 405 });
     }
     if (path === "/auth/login" && request.method === "GET")
       return await loginRedirect(request, env);

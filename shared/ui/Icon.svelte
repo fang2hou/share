@@ -19,7 +19,8 @@
     | "archive"
     | "downloadEach"
     | "userArrow"
-    | "chevronDown";
+    | "chevronDown"
+    | "bot";
 
   let { name, size = 20 }: { name: IconName; size?: number } = $props();
   const action = $derived(
@@ -94,6 +95,13 @@
     <path d="M2 21v-2a6 6 0 0 1 10-4.5M14 12h8m-3-3 3 3-3 3" />
   {:else if name === "chevronDown"}
     <path d="m6 9 6 6 6-6" />
+  {:else if name === "bot"}
+    <path d="M12 8V4H8" />
+    <rect width="16" height="12" x="4" y="8" rx="2" />
+    <path d="M2 14h2" />
+    <path d="M20 14h2" />
+    <path d="M15 13v2" />
+    <path d="M9 13v2" />
   {:else if name === "type"}
     <path d="M12 4v16" />
     <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" />
