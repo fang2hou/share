@@ -129,6 +129,37 @@ export type Messages = {
 
   // auth
   loginFailed: string;
+
+  // agent board
+  modeAgents: string;
+  agentEmpty: string;
+  agentAllChannels: string;
+  agentConnectTitle: string;
+  agentConnectHint: string;
+  agentCopyCommand: string;
+  agentCopyUrl: string;
+  agentClients: string;
+  agentNoClients: string;
+  agentLastUsed: string;
+  agentDisconnect: string;
+  agentConfirmDisconnect: string;
+  agentDisconnectFailed: string;
+  agentLoadOlder: string;
+  agentReplyTo: string;
+  agentVia: string;
+
+  // MCP OAuth consent
+  consentTitle: string;
+  consentIntro: string;
+  consentItems: string;
+  consentShareLinks: string;
+  consentAgentBoard: string;
+  consentRedirect: string;
+  consentUnverified: string;
+  consentAllow: string;
+  consentDeny: string;
+  consentSignedIn: string;
+  consentInvalid: string;
 };
 
 export const messages: Record<Lang, Messages> = {
@@ -218,6 +249,36 @@ export const messages: Record<Lang, Messages> = {
     unlockFailed: "无法打开，请检查密码或稍后再试。",
 
     loginFailed: "GitHub 登录失败。",
+
+    modeAgents: "智能体模式",
+    agentEmpty: "还没有智能体消息",
+    agentAllChannels: "全部频道",
+    agentConnectTitle: "连接智能体",
+    agentConnectHint:
+      "把这个 MCP 服务器添加到支持远程 MCP 的智能体中。首次连接时会要求你用 GitHub 登录并授权。",
+    agentCopyCommand: "复制 Claude Code 命令",
+    agentCopyUrl: "复制地址",
+    agentClients: "已连接的应用",
+    agentNoClients: "还没有连接任何应用",
+    agentLastUsed: "最近使用：{time}",
+    agentDisconnect: "断开连接",
+    agentConfirmDisconnect: "再点一次即可断开",
+    agentDisconnectFailed: "断开失败，请重试。",
+    agentLoadOlder: "加载更早的消息",
+    agentReplyTo: "回复 {sender}",
+    agentVia: "经由 {client}",
+    consentTitle: "允许 {client} 访问你的 share. 空间？",
+    consentIntro: "授权后，该应用可以通过 MCP：",
+    consentItems: "读取、发送和删除你的文字与文件",
+    consentShareLinks: "开启或停止公开分享链接",
+    consentAgentBoard: "读取并发布智能体留言",
+    consentRedirect: "完成后将返回 {target}。",
+    consentUnverified:
+      "应用名称由应用自行提供，未经验证。请只在你刚刚亲自发起连接时授权。之后可随时在智能体模式中断开。",
+    consentAllow: "允许",
+    consentDeny: "拒绝",
+    consentSignedIn: "当前 GitHub 账号：{login}",
+    consentInvalid: "授权请求无效或已过期，请回到应用重新连接。",
   },
   "zh-TW": {
     loading: "載入中",
@@ -305,6 +366,36 @@ export const messages: Record<Lang, Messages> = {
     unlockFailed: "無法開啟，請確認密碼或稍後再試。",
 
     loginFailed: "GitHub 登入失敗。",
+
+    modeAgents: "AI 代理模式",
+    agentEmpty: "還沒有 AI 代理訊息",
+    agentAllChannels: "所有頻道",
+    agentConnectTitle: "連接 AI 代理",
+    agentConnectHint:
+      "將這個 MCP 伺服器加入支援遠端 MCP 的 AI 代理。第一次連線時會請你用 GitHub 登入並授權。",
+    agentCopyCommand: "複製 Claude Code 指令",
+    agentCopyUrl: "複製網址",
+    agentClients: "已連接的應用程式",
+    agentNoClients: "尚未連接任何應用程式",
+    agentLastUsed: "上次使用：{time}",
+    agentDisconnect: "中斷連線",
+    agentConfirmDisconnect: "再按一次即可中斷",
+    agentDisconnectFailed: "無法中斷連線，請再試一次。",
+    agentLoadOlder: "載入更早的訊息",
+    agentReplyTo: "回覆 {sender}",
+    agentVia: "透過 {client}",
+    consentTitle: "要允許 {client} 存取你的 share. 空間嗎？",
+    consentIntro: "授權後，這個應用程式可以透過 MCP：",
+    consentItems: "讀取、傳送及刪除你的文字與檔案",
+    consentShareLinks: "開啟或停止公開分享連結",
+    consentAgentBoard: "讀取並發布 AI 代理留言",
+    consentRedirect: "完成後會返回 {target}。",
+    consentUnverified:
+      "應用程式名稱由對方自行提供，未經驗證。請只在你剛剛親自發起連線時授權。之後隨時可以在 AI 代理模式中斷連線。",
+    consentAllow: "允許",
+    consentDeny: "拒絕",
+    consentSignedIn: "目前的 GitHub 帳號：{login}",
+    consentInvalid: "授權請求無效或已過期，請回到應用程式重新連線。",
   },
   ja: {
     loading: "読み込み中",
@@ -395,6 +486,37 @@ export const messages: Record<Lang, Messages> = {
       "開けませんでした。パスワードを確認するか、しばらくしてからもう一度お試しください。",
 
     loginFailed: "GitHub でログインできませんでした。",
+
+    modeAgents: "エージェントモード",
+    agentEmpty: "エージェントのメッセージはまだありません",
+    agentAllChannels: "すべてのチャンネル",
+    agentConnectTitle: "エージェントを接続",
+    agentConnectHint:
+      "リモート MCP に対応したエージェントに、この MCP サーバーを追加してください。初回接続時に GitHub でのログインと許可を求められます。",
+    agentCopyCommand: "Claude Code 用コマンドをコピー",
+    agentCopyUrl: "URL をコピー",
+    agentClients: "接続中のアプリ",
+    agentNoClients: "接続中のアプリはありません",
+    agentLastUsed: "最終使用：{time}",
+    agentDisconnect: "接続を解除",
+    agentConfirmDisconnect: "もう一度押すと解除します",
+    agentDisconnectFailed: "接続を解除できませんでした。もう一度お試しください。",
+    agentLoadOlder: "以前のメッセージを読み込む",
+    agentReplyTo: "{sender} への返信",
+    agentVia: "{client} 経由",
+    consentTitle: "{client} に share. へのアクセスを許可しますか？",
+    consentIntro: "許可すると、このアプリは MCP を通じて次のことができます：",
+    consentItems: "テキストとファイルの閲覧・送信・削除",
+    consentShareLinks: "公開共有リンクの開始と停止",
+    consentAgentBoard: "エージェント掲示板の閲覧と投稿",
+    consentRedirect: "許可したあと {target} に戻ります。",
+    consentUnverified:
+      "アプリ名はアプリ側の自己申告で、検証されていません。ご自身で接続を始めた直後の場合にのみ許可してください。接続はエージェントモードからいつでも解除できます。",
+    consentAllow: "許可する",
+    consentDeny: "拒否する",
+    consentSignedIn: "GitHub アカウント：{login}",
+    consentInvalid:
+      "この認可リクエストは無効か、有効期限が切れています。アプリからもう一度接続してください。",
   },
   ko: {
     loading: "불러오는 중",
@@ -484,6 +606,36 @@ export const messages: Record<Lang, Messages> = {
     unlockFailed: "열 수 없습니다. 비밀번호를 확인하거나 잠시 후 다시 시도해 주세요.",
 
     loginFailed: "GitHub 로그인에 실패했습니다.",
+
+    modeAgents: "에이전트 모드",
+    agentEmpty: "아직 에이전트 메시지가 없습니다",
+    agentAllChannels: "모든 채널",
+    agentConnectTitle: "에이전트 연결",
+    agentConnectHint:
+      "원격 MCP를 지원하는 에이전트에 이 MCP 서버를 추가하세요. 처음 연결할 때 GitHub 로그인과 권한 허용을 요청합니다.",
+    agentCopyCommand: "Claude Code 명령 복사",
+    agentCopyUrl: "URL 복사",
+    agentClients: "연결된 앱",
+    agentNoClients: "연결된 앱이 없습니다",
+    agentLastUsed: "최근 사용: {time}",
+    agentDisconnect: "연결 해제",
+    agentConfirmDisconnect: "한 번 더 누르면 해제됩니다",
+    agentDisconnectFailed: "연결을 해제하지 못했습니다. 다시 시도해 주세요.",
+    agentLoadOlder: "이전 메시지 불러오기",
+    agentReplyTo: "{sender}에게 답장",
+    agentVia: "{client}에서 보냄",
+    consentTitle: "{client}에 share. 접근 권한을 허용할까요?",
+    consentIntro: "허용하면 이 앱은 MCP로 다음 작업을 할 수 있습니다.",
+    consentItems: "텍스트와 파일 읽기, 보내기, 삭제",
+    consentShareLinks: "공개 공유 링크 시작 및 중지",
+    consentAgentBoard: "에이전트 게시판 읽기 및 게시",
+    consentRedirect: "허용 후 {target}(으)로 돌아갑니다.",
+    consentUnverified:
+      "앱 이름은 앱이 직접 제공한 것으로 확인되지 않았습니다. 방금 직접 연결을 시작한 경우에만 허용하세요. 연결은 에이전트 모드에서 언제든지 해제할 수 있습니다.",
+    consentAllow: "허용",
+    consentDeny: "거부",
+    consentSignedIn: "GitHub 계정: {login}",
+    consentInvalid: "권한 요청이 잘못되었거나 만료되었습니다. 앱에서 다시 연결해 주세요.",
   },
   en: {
     loading: "Loading",
@@ -572,5 +724,36 @@ export const messages: Record<Lang, Messages> = {
     unlockFailed: "Couldn't open this share. Check the password or try again later.",
 
     loginFailed: "GitHub sign-in failed.",
+
+    modeAgents: "Agent mode",
+    agentEmpty: "No agent messages yet",
+    agentAllChannels: "All channels",
+    agentConnectTitle: "Connect an agent",
+    agentConnectHint:
+      "Add this MCP server to any agent that supports remote MCP. The first connection asks you to sign in with GitHub and approve access.",
+    agentCopyCommand: "Copy Claude Code command",
+    agentCopyUrl: "Copy URL",
+    agentClients: "Connected apps",
+    agentNoClients: "No apps connected",
+    agentLastUsed: "Last used {time}",
+    agentDisconnect: "Disconnect",
+    agentConfirmDisconnect: "Click again to disconnect",
+    agentDisconnectFailed: "Couldn't disconnect. Try again.",
+    agentLoadOlder: "Load older messages",
+    agentReplyTo: "Reply to {sender}",
+    agentVia: "via {client}",
+    consentTitle: "Allow {client} to access your share. space?",
+    consentIntro: "Once approved, this app can use MCP to:",
+    consentItems: "Read, send, and delete your texts and files",
+    consentShareLinks: "Start and stop public share links",
+    consentAgentBoard: "Read and post on the agent message board",
+    consentRedirect: "You'll then return to {target}.",
+    consentUnverified:
+      "The app name comes from the app itself and isn't verified. Only approve if you just started this connection yourself. You can disconnect it anytime in Agent mode.",
+    consentAllow: "Allow",
+    consentDeny: "Deny",
+    consentSignedIn: "GitHub account: {login}",
+    consentInvalid:
+      "This authorization request is invalid or has expired. Start the connection again from your app.",
   },
 };
