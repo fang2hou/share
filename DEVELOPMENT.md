@@ -33,7 +33,7 @@
 
 ## Deploying
 
-Deployments happen in CI, never from a local machine. The Deploy job in `.github/workflows/ci.yml` runs after Validate and Validate commit history pass on every push to `main` — in practice: open a PR, let validation pass, merge (squash), and the worker deploys automatically to https://share.fang2hou.com.
+Deployments happen in CI, never from a local machine. The `Deploy` workflow (`.github/workflows/deploy.yml`) runs after the `CI` workflow (Validate and Validate commit messages) passes on every push to `main`; it is a separate workflow so pull requests show no skipped jobs — in practice: open a PR, let validation pass, merge (squash), and the worker deploys automatically to https://share.fang2hou.com.
 
 One-time setup (already done):
 

@@ -38,6 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # depth 2 covers the fresh commit on a push; the PR path reads no history
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
       # the official action ignores install-only in v4 and mise's cocogitto
       # plugin resolves a broken bin path on linux-x64; install the static
       # release binary directly (tarball root: x86_64-unknown-linux-musl/cog)
@@ -47,52 +51,22 @@ jobs:
           install -m 0755 x86_64-unknown-linux-musl/cog /usr/local/bin/cog
           cog --version
       # PRs squash-merge, so branch commits are work-in-progress: the
-      # conventional-commit contract applies to the PR title — the message
-      # the squash will actually produce. cog verify needs no checkout.
-      - name: Verify PR title (cog)
-        if: github.event_name == 'pull_request'
+      # conventional-commit contract applies to the PR title, the message the
+      # squash will produce. On main every commit is such a squash, so check
+      # the fresh commit. One step for both events keeps every step green
+      # instead of leaving the other event's step skipped.
+      - name: Verify conventional commits (cog)
         env:
+          EVENT: ${{ github.event_name }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: cog verify "$PR_TITLE"
-      # on main every commit is a squash of a validated PR title; check the
-      # fresh commits only (depth 2, full history on a brand-new repo)
-      - uses: actions/checkout@v5
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 2
-      - name: Verify pushed commits (cog)
-        if: github.event_name == 'push'
         run: |
-          if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+          # cog reads user.name from git config when run inside a checkout
+          git config --global user.name "ci"
+          git config --global user.email "ci@users.noreply.github.com"
+          if [ "$EVENT" = pull_request ]; then
+            cog verify "$PR_TITLE"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
             cog check HEAD~1..HEAD
           else
             cog check
           fi
-
-  deploy:
-    name: Deploy to Cloudflare
-    runs-on: ubuntu-latest
-    needs: [validate, commit-history]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    timeout-minutes: 10
-    concurrency:
-      group: production-deploy
-      cancel-in-progress: false
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-      - name: Install toolchain (mise)
-        uses: jdx/mise-action@v4
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/pnpm/store
-          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: pnpm-${{ runner.os }}-
-      - name: Install dependencies (pnpm)
-        run: pnpm install --frozen-lockfile
-      - name: Build and deploy the worker
-        run: mise run deploy
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
