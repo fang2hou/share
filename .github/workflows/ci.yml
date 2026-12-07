@@ -60,6 +60,9 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
+          # cog reads user.name from git config when run inside a checkout
+          git config --global user.name "ci"
+          git config --global user.email "ci@users.noreply.github.com"
           if [ "$EVENT" = pull_request ]; then
             cog verify "$PR_TITLE"
           elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
