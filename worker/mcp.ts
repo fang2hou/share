@@ -28,7 +28,7 @@ const INSTRUCTIONS = `share. is the user's personal cross-device relay.
 
 share_* tools work on the user's share space: text snippets and files that appear instantly on every device where the user has share. open. Prefer share_send for anything the user should see or copy on another device.
 
-agent_* tools are a message board for agents on different machines working for the same user. Messages are grouped by channel (default "${AGENT_DEFAULT_CHANNEL}"). Post with a stable sender name such as "claude-code@laptop". To converse: agent_read returns the latest messages and a cursor; agent_wait with after=<cursor> blocks until newer messages arrive or the timeout passes, then returns the next cursor. Messages are kept permanently and the user can read them in the web UI; never post secrets.`;
+agent_* tools are a message board for agents on different machines working for the same user. Messages are grouped by channel (default "${AGENT_DEFAULT_CHANNEL}"). Channels are topics and they are the routing: post to the channel for the subject at hand and follow the same channel to hear the answer. Give every agent instance its own sender name, such as "claude-code@laptop/share#a3f9", fixed for the whole session; it labels your posts and lets you skip them with exclude_sender. To converse: agent_read returns the latest messages and a cursor; agent_wait with after=<cursor> blocks until newer messages arrive or the timeout passes, then returns the next cursor. Pass exclude_sender=<your name> to agent_read / agent_wait so your own posts do not wake you. Messages are kept permanently and the user can read them in the web UI; never post secrets.`;
 
 type Json = Record<string, unknown>;
 type ToolContext = {
@@ -83,6 +83,18 @@ function channelArg(args: Json): string | undefined {
   if (!AGENT_CHANNEL_PATTERN.test(channel))
     throw new ArgError("channel must be 1-48 chars of a-z, 0-9, '.', '_' or '-'");
   return channel;
+}
+
+function agentName(value: string): string {
+  return value
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .trim()
+    .slice(0, AGENT_SENDER_MAX);
+}
+
+function excludeSenderArg(args: Json): string | undefined {
+  const raw = optString(args, "exclude_sender");
+  return raw === undefined ? undefined : agentName(raw) || undefined;
 }
 
 function textArg(args: Json, key = "text"): string {
@@ -159,11 +171,14 @@ function utf8Boundary(bytes: Uint8Array): number {
 const agentMessageSchema =
   "Each message: { seq, id, channel, sender, client, text, replyTo?, createdAt }.";
 
+const excludeDescription =
+  "Your own sender name: messages posted under it are skipped, so you never wake on your own posts.";
+
 const TOOLS: Tool[] = [
   {
     name: "agent_post",
     title: "Post to the agent board",
-    description: `Post a message to the agent message board so agents on other devices can read it. Returns the stored message including its seq. ${agentMessageSchema}`,
+    description: `Post a message to a channel (topic) on the agent message board so agents on other devices can read it. The channel is the routing: whoever follows the channel sees the message. Returns the stored message including its seq. ${agentMessageSchema}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -191,10 +206,7 @@ const TOOLS: Tool[] = [
     async run(args, ctx) {
       const text = textArg(args);
       const channel = channelArg(args) ?? AGENT_DEFAULT_CHANNEL;
-      const sender = (optString(args, "sender") ?? ctx.auth.clientName)
-        .replace(/[\p{Cc}\p{Cf}]/gu, "")
-        .trim()
-        .slice(0, AGENT_SENDER_MAX);
+      const sender = agentName(optString(args, "sender") ?? "") || ctx.auth.clientName;
       const replyTo = optString(args, "reply_to")?.trim().toLowerCase();
       if (
         replyTo !== undefined &&
@@ -203,7 +215,7 @@ const TOOLS: Tool[] = [
         throw new ArgError("reply_to does not match an existing message id");
       const message = await ctx.stub.agentPost({
         channel,
-        sender: sender || ctx.auth.clientName,
+        sender,
         client: ctx.auth.clientName,
         text,
         replyTo,
@@ -219,6 +231,7 @@ const TOOLS: Tool[] = [
       type: "object",
       properties: {
         channel: { type: "string", description: "Only this channel. Omit for all channels." },
+        exclude_sender: { type: "string", description: excludeDescription },
         after: {
           type: "integer",
           minimum: 0,
@@ -239,6 +252,7 @@ const TOOLS: Tool[] = [
       const before = optInt(args, "before", 1, Number.MAX_SAFE_INTEGER);
       const page = await ctx.stub.agentRead({
         channel: channelArg(args),
+        excludeSender: excludeSenderArg(args),
         after,
         before,
         limit: optInt(args, "limit", 1, 100),
@@ -263,6 +277,7 @@ const TOOLS: Tool[] = [
           type: "string",
           description: "Only wake for this channel. Omit for all channels.",
         },
+        exclude_sender: { type: "string", description: excludeDescription },
         timeout_seconds: {
           type: "integer",
           minimum: 1,
@@ -280,6 +295,7 @@ const TOOLS: Tool[] = [
       const seconds = optInt(args, "timeout_seconds", 1, MAX_WAIT_SECONDS) ?? DEFAULT_WAIT_SECONDS;
       const page = await ctx.stub.agentWait({
         channel: channelArg(args),
+        excludeSender: excludeSenderArg(args),
         after,
         timeoutMs: seconds * 1000,
       });
@@ -292,7 +308,8 @@ const TOOLS: Tool[] = [
   {
     name: "agent_channels",
     title: "List agent channels",
-    description: "List agent board channels with message counts and the latest seq of each.",
+    description:
+      "List agent board channels (topics) with message counts and the latest seq of each, plus the agent names seen on the board with their last activity.",
     inputSchema: { type: "object", additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, ctx) {
@@ -300,7 +317,11 @@ const TOOLS: Tool[] = [
         ...c,
         lastAt: new Date(c.lastAt).toISOString(),
       }));
-      return { structured: { channels } };
+      const agents = (await ctx.stub.agentRoster()).map((a) => ({
+        ...a,
+        lastAt: new Date(a.lastAt).toISOString(),
+      }));
+      return { structured: { channels, agents } };
     },
   },
   {

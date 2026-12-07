@@ -3,6 +3,7 @@ import {
   MAX_COLLECTION_FILES,
   PAGE_SIZE,
   type AgentGrant,
+  type AgentInfo,
   type AgentMessage,
   type AgentPage,
   WS_PING,
@@ -536,7 +537,11 @@ export class Space extends DurableObject<Env> {
 
   // ---- agent message board
 
-  #agentWaiters = new Set<{ channel: string | undefined; wake: () => void }>();
+  #agentWaiters = new Set<{
+    channel: string | undefined;
+    excludeSender: string | undefined;
+    wake: () => void;
+  }>();
 
   agentPost(input: {
     channel: string;
@@ -561,7 +566,12 @@ export class Space extends DurableObject<Env> {
     const message = rowToAgentMessage(row);
     this.broadcast({ type: "agent", message });
     for (const waiter of this.#agentWaiters) {
-      if (waiter.channel === undefined || waiter.channel === message.channel) waiter.wake();
+      if (
+        (waiter.channel === undefined || waiter.channel === message.channel) &&
+        (waiter.excludeSender === undefined ||
+          waiter.excludeSender.toLowerCase() !== message.sender.toLowerCase())
+      )
+        waiter.wake();
     }
     return message;
   }
@@ -576,6 +586,8 @@ export class Space extends DurableObject<Env> {
   /** after: ascending from a cursor; before: older page; neither: the newest page, oldest first */
   agentRead(query: {
     channel?: string;
+    /** skip messages posted under this sender name (case-insensitive), e.g. the caller's own */
+    excludeSender?: string;
     after?: number;
     before?: number;
     limit?: number;
@@ -586,6 +598,10 @@ export class Space extends DurableObject<Env> {
     if (query.channel !== undefined) {
       where.push("channel = ?");
       args.push(query.channel);
+    }
+    if (query.excludeSender !== undefined) {
+      where.push("sender <> ? COLLATE NOCASE");
+      args.push(query.excludeSender);
     }
     if (query.after !== undefined) {
       where.push("seq > ?");
@@ -612,13 +628,22 @@ export class Space extends DurableObject<Env> {
   /** long poll: resolves as soon as a message newer than `after` exists, or empty on timeout */
   async agentWait(query: {
     channel?: string;
+    excludeSender?: string;
     after: number;
     timeoutMs: number;
   }): Promise<AgentPage> {
-    const ready = this.agentRead({ channel: query.channel, after: query.after });
+    const ready = this.agentRead({
+      channel: query.channel,
+      excludeSender: query.excludeSender,
+      after: query.after,
+    });
     if (ready.messages.length > 0) return ready;
     const { promise, resolve } = Promise.withResolvers<void>();
-    const waiter = { channel: query.channel, wake: resolve };
+    const waiter = {
+      channel: query.channel,
+      excludeSender: query.excludeSender,
+      wake: resolve,
+    };
     this.#agentWaiters.add(waiter);
     const timer = setTimeout(resolve, query.timeoutMs);
     try {
@@ -627,7 +652,22 @@ export class Space extends DurableObject<Env> {
       clearTimeout(timer);
       this.#agentWaiters.delete(waiter);
     }
-    return this.agentRead({ channel: query.channel, after: query.after });
+    return this.agentRead({
+      channel: query.channel,
+      excludeSender: query.excludeSender,
+      after: query.after,
+    });
+  }
+
+  /** distinct sender names seen on the board, most recently active first */
+  agentRoster(): AgentInfo[] {
+    return this.ctx.storage.sql
+      .exec<AgentInfo>(
+        `SELECT sender AS name, MAX(seq) AS lastSeq, MAX(created_at) AS lastAt,
+          (SELECT channel FROM agent_messages m2 WHERE m2.sender = m1.sender ORDER BY seq DESC LIMIT 1) AS lastChannel
+        FROM agent_messages m1 GROUP BY sender ORDER BY lastSeq DESC LIMIT 100`,
+      )
+      .toArray();
   }
 
   agentChannels(): { channel: string; count: number; lastSeq: number; lastAt: number }[] {
