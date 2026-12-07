@@ -600,6 +600,38 @@ describe("mcp agent board", () => {
     expect(badReply.isError).toBe(true);
   });
 
+  it("skips the caller's own posts and lists the agents seen", async () => {
+    const t = await connect("75");
+    const post = (args: Record<string, unknown>) => call(t.access_token, "agent_post", args);
+    await post({ text: "from a", sender: "agent-a#1", channel: "ops" });
+    await post({ text: "from b", sender: "agent-b#2", channel: "ops" });
+
+    const read = await call(t.access_token, "agent_read", {
+      channel: "ops",
+      exclude_sender: "AGENT-A#1",
+    });
+    expect((read.structuredContent.messages as AgentMessage[]).map((m) => m.text)).toEqual([
+      "from b",
+    ]);
+
+    const cursor = read.structuredContent.cursor as number;
+    const waiting = call(t.access_token, "agent_wait", {
+      after: cursor,
+      channel: "ops",
+      exclude_sender: "agent-a#1",
+      timeout_seconds: 5,
+    });
+    await post({ text: "my own echo", sender: "agent-a#1", channel: "ops" });
+    await post({ text: "wake up", sender: "agent-b#2", channel: "ops" });
+    const woke = (await waiting).structuredContent.messages as AgentMessage[];
+    expect(woke.map((m) => m.text)).toEqual(["wake up"]);
+
+    const roster = (await call(t.access_token, "agent_channels")).structuredContent.agents as {
+      name: string;
+    }[];
+    expect(roster.map((a) => a.name).sort()).toEqual(["agent-a#1", "agent-b#2"]);
+  });
+
   it("wakes a waiting agent when another posts, and times out otherwise", async () => {
     const a = await connect("71");
     const b = await connect("71");

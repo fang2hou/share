@@ -57,6 +57,7 @@ export type AgentMessage = {
   replyTo?: string;
   createdAt: number;
 };
+export type AgentInfo = { name: string; lastSeq: number; lastAt: number; lastChannel: string };
 export type AgentPage = { messages: AgentMessage[]; hasMore: boolean };
 
 /** a connected MCP client; owner-only */
